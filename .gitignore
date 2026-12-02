@@ -1,0 +1,19 @@
+# secrets and local config
+.env
+.env.*
+*.key
+*.pem
+credentials*.json
+service-account*.json
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.hypothesis/
+
+# OS
+.DS_Store

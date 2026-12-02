@@ -1,0 +1,15 @@
+{
+  "receipt_id": "01940000-0000-7000-8000-0000000000c1",
+  "kind": "rejected",
+  "mandate_id": "01940000-0000-7000-8000-0000000000d1",
+  "mandate_envelope_hash": "191b4612fa98e6f3e9276e6a3ca6417446cf09385f3b4bca08a53e3ede4975b5",
+  "mandate_anchor": { "topic": "0.0.1234567", "seq": 2, "consensus_ts": "1768813620.000000002" },
+  "taken": [],
+  "declined": [],
+  "reason": "unsupported schema 'work_order.v1' for this pair; expected mandate.v1",
+  "expected_schema": "mandate.v1",
+  "schema_url": "https://api.contessera.ai/schemas/mandate.v1.schema.json",
+  "hint": "send the mandate with the send_mandate tool of agentpost-client >=0.1.1 (or `ap send-mandate`); the schema is at schema_url",
+  "issued_at": "2026-01-19T09:07:00Z",
+  "issuer": "agency-a"
+}

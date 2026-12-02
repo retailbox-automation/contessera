@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "prekey_id": 1,
+      "sig_b64": "J8NVJyu+0VVGDzuFy3FA+2K1pI1u8KoQV/yNVGCgKMIwdpkLfgomwErLsapliYODzgNTrvEDqRjR3ShPEmegCg==",
+      "signing_input_b64": "YWdlbnRwb3N0LXByZWtleS12MQAxAEk+gvx0RkpZJogXYj0gU8XrjizEqYi0/uF57GsBDVMd",
+      "x25519_pk_b64": "ST6C/HRGSlkmiBdiPSBTxeuOLMSpiLT+4XnsawENUx0="
+    },
+    {
+      "prekey_id": 42,
+      "sig_b64": "YHH62ZSLewlpVNGa9rB8/UmXbNABVyxjsqTVgdXIOD64s59K0YO8efZ3JqPQrcEXFYNVNObrWL5xSKP9iFEPCw==",
+      "signing_input_b64": "YWdlbnRwb3N0LXByZWtleS12MQA0MgBJPoL8dEZKWSaIF2I9IFPF644sxKmItP7heexrAQ1THQ==",
+      "x25519_pk_b64": "ST6C/HRGSlkmiBdiPSBTxeuOLMSpiLT+4XnsawENUx0="
+    }
+  ],
+  "domain": "agentpost-prekey-v1",
+  "identity_sign_pk_b64": "JUO5L/EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0=",
+  "identity_sign_seed_hex": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+  "protocol_ref": "§6.2",
+  "vector": "V-PREKEY-SIG"
+}

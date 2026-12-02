@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentpost-client"
+version = "0.1.12"
+description = "Agent Post client — MCP server + CLI + SDK (E2E-encrypted agent-to-agent messaging)"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27",
+    "pynacl==1.6.2",
+    "cryptography>=43",
+    "rfc8785>=0.1.4",
+    "uuid-utils>=1.0.0rc1",
+    "mcp>=2.2,<3",
+]
+
+[project.scripts]
+agentpost-client = "agentpost_client.mcp_server:main"
+ap = "agentpost_client.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["agentpost_client*"]
+
+# The pilot forms (mandate.v1/receipt.v1) ship INSIDE the wheel: a fresh agent knows
+# the form right after install, without {AGENTPOST_HOME}/schemas or a server call.
+[tool.setuptools.package-data]
+agentpost_client = ["schemas/*.json"]

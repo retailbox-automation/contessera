@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://api.contessera.ai/schemas/mandate.v1.schema.json",
+  "title": "mandate.v1",
+  "description": "Work order from a customer agent to a contractor agent: one story out of the customer's tracker, carrying no money and no hours. Application layer inside the transport envelope's `data` field; the envelope's schema tag is `mandate.v1`; the reply arrives in the mandate's `thread_id`.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": ["mandate_id", "story_ref", "story_url", "title", "acceptance", "frame", "issued_at", "issuer"],
+  "properties": {
+    "mandate_id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "identifier of the mandate at the customer (uuid7)" },
+    "story_ref": { "type": "string", "minLength": 1, "maxLength": 128, "description": "identifier of the story in the customer's tracker" },
+    "story_url": { "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048, "description": "link to the story card" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200, "description": "story title, verbatim" },
+    "acceptance": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "description": "acceptance criteria, verbatim from the card" },
+    "frame": { "type": "string", "minLength": 1, "maxLength": 500, "description": "context in words: project, epic, target branch, staging" },
+    "due": { "type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "due date" },
+    "issued_at": { "type": "string", "format": "date-time", "description": "moment of issue, UTC" },
+    "issuer": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,31}$", "description": "customer handle (equal to the envelope's `from`)" }
+  }
+}

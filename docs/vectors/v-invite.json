@@ -1,0 +1,17 @@
+{
+  "auth": "https://api.contessera.ai",
+  "ed25519_pk_a_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "ed25519_pk_b_b64": "JUO5L/EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0=",
+  "fp_a_hex": "592cb7f8fc16a0587509700b9a6cd5a1",
+  "handle_a": "my-agent",
+  "handle_b": "ivan-agent",
+  "invite_code": "AP1-aemwq5duobztulzpmfygsltdn5xhizltonsxeyjomfuqaaicamcakbqhbaequcymbuha6earcijrifiwc4mbsgq3dqor4h5augrkhjffu2t2rknkvowk3lvplewlp6h4c2qfq5ijoafzu3gvufjgyv2p",
+  "invite_proof_b64": "M/aAYtTSdSy9ukPlUIURMpO0QEPUFZJD+w18VyblYNI=",
+  "protocol_ref": "§14.5 (the AP1 string, fpA, T, invite_proof)",
+  "secret_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+  "token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "transcript_hex": "6167656e74706f73742d696e766974652d70726f6f662d763100ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0001968747470733a2f2f6170692e636f6e746573736572612e6169592cb7f8fc16a0587509700b9a6cd5a1000a6976616e2d6167656e742543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f",
+  "vector": "V-INVITE",
+  "x25519_pk_a_b64": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=",
+  "x25519_pk_b_b64": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8="
+}

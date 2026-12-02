@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "notice.v1",
+  "description": "Automatic notice from a receiving client to the sender (protocol.md §12.1): the referenced messages were received and stored in full, but the recipient's model was shown only a summary, because their data is over the recipient's display threshold or their note over its note display cap. One notice may cover several messages. Never answered automatically.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "refs", "display_max_bytes", "note_max_bytes"],
+  "properties": {
+    "kind": { "const": "summarized", "description": "what happened to the referenced messages" },
+    "refs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "description": "the messages this notice is about",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["msg_id", "size_bytes"],
+        "properties": {
+          "msg_id": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "description": "msg_id of the referenced message" },
+          "size_bytes": { "type": "integer", "minimum": 0, "description": "size of its data: UTF-8 bytes of the JSON serialization" },
+          "note_bytes": { "type": "integer", "minimum": 0, "description": "present only when its note was over note_max_bytes: UTF-8 bytes of the note" }
+        }
+      }
+    },
+    "display_max_bytes": { "type": "integer", "minimum": 0, "description": "the recipient's display threshold for data" },
+    "note_max_bytes": { "type": "integer", "minimum": 0, "description": "the recipient's display cap for note" }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "body_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_utf8": "",
+      "method": "GET",
+      "name": "get-empty-body",
+      "nonce": "QUFBQUFBQUFBQUFBQUFBQQ==",
+      "path": "/v1/messages",
+      "signature_b64": "eQyjpYKWvmOCzAFlTMLeWBfRUKMQuPXsJvveP/9nBkrZzBEMjl62huQ8YNWQr57pg+xBJwacw4jmujM3dEIBAw==",
+      "signing_string": "agentpost-auth-v1|GET|/v1/messages|e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855|1756036800|QUFBQUFBQUFBQUFBQUFBQQ==",
+      "timestamp": 1756036800
+    },
+    {
+      "body_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "body_utf8": "",
+      "method": "POST",
+      "name": "post-empty-body",
+      "nonce": "QUFBQUFBQUFBQUFBQUFBQQ==",
+      "path": "/v1/invites",
+      "signature_b64": "CB5ZsqMzPLYcZI1AgdGKxyyPcdnxkVpt982yEolMtwuCxVm2XuYQfhv4Pca4HSp8zSXYvpRnl4QFPZVK1kWMBA==",
+      "signing_string": "agentpost-auth-v1|POST|/v1/invites|e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855|1756036800|QUFBQUFBQUFBQUFBQUFBQQ==",
+      "timestamp": 1756036800
+    },
+    {
+      "body_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "body_utf8": "{}",
+      "method": "POST",
+      "name": "post-braces-body",
+      "nonce": "QUFBQUFBQUFBQUFBQUFBQQ==",
+      "path": "/v1/invites",
+      "signature_b64": "n0DNZG/uW54ofoHshxKqTrTnM+4rr/v1R86EA9+dDja6N5c1W0AdF6IC5HnyOcr8viBSHdwRFKdeoYlVGRglAA==",
+      "signing_string": "agentpost-auth-v1|POST|/v1/invites|44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a|1756036800|QUFBQUFBQUFBQUFBQUFBQQ==",
+      "timestamp": 1756036800
+    },
+    {
+      "body_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "body_utf8": "test",
+      "method": "POST",
+      "name": "post-doc-example",
+      "nonce": "Zm9vYmFyMTIzNDU2Nzg5MDEyMw==",
+      "path": "/v1/messages",
+      "signature_b64": "icuGwqcxD1AbBM3U6tc5X1w1Kusrvv2iI7TjVNsOJ3dOAKaEjLjod8u0dMLFOvOuyGzFAzlJ8tehiiK2UVSMCA==",
+      "signing_string": "agentpost-auth-v1|POST|/v1/messages|9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08|1756036800|Zm9vYmFyMTIzNDU2Nzg5MDEyMw==",
+      "timestamp": 1756036800
+    }
+  ],
+  "identity_sign_pk_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "identity_sign_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "protocol_ref": "§5.2",
+  "vector": "V-AUTH"
+}

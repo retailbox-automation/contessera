@@ -1,0 +1,11 @@
+{
+  "digest_hex": "3d4f694b66bb5d4ef3fc239622d7d7010ceb967e4502496d936e12124036dbb2",
+  "ed25519_pk_a_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "ed25519_pk_b_b64": "JUO5L/EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0=",
+  "input_hex": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd1662542543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f",
+  "protocol_ref": "§13 (extended input: both keys of both sides)",
+  "safety_number": "02773 13913 97878 08612 73876 63177",
+  "vector": "V-SAFETY-NUMBER",
+  "x25519_pk_a_b64": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ=",
+  "x25519_pk_b_b64": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8="
+}

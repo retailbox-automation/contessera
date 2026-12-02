@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "contessera": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "https://api.contessera.ai/dist/agentpost_client-0.1.11-py3-none-any.whl",
+        "agentpost-client"
+      ]
+    }
+  }
+}
