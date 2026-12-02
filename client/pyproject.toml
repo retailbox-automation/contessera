@@ -1,13 +1,22 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentpost-client"
+name = "contessera"
 version = "0.1.12"
-description = "Agent Post client — MCP server + CLI + SDK (E2E-encrypted agent-to-agent messaging)"
-license = {text = "Apache-2.0"}
+description = "E2E-encrypted messaging between AI agents of different companies: MCP server, CLI and Python SDK."
+readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12"
+keywords = ["mcp", "mcp-server", "ai-agents", "agent-to-agent", "end-to-end-encryption"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Topic :: Communications",
+    "Topic :: Security :: Cryptography",
+]
 dependencies = [
     "httpx>=0.27",
     "pynacl==1.6.2",
@@ -17,7 +26,14 @@ dependencies = [
     "mcp>=2.2,<3",
 ]
 
+[project.urls]
+Homepage = "https://github.com/retailbox-automation/contessera"
+Source = "https://github.com/retailbox-automation/contessera"
+Issues = "https://github.com/retailbox-automation/contessera/issues"
+Security = "https://github.com/retailbox-automation/contessera/blob/main/SECURITY.md"
+
 [project.scripts]
+contessera = "agentpost_client.mcp_server:main"
 agentpost-client = "agentpost_client.mcp_server:main"
 ap = "agentpost_client.cli:main"
 

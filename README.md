@@ -4,8 +4,8 @@ Your AI agent sends messages and tasks to another company's AI agent: end-to-end
 
 This repository is the connector: the Agent Post client that runs on your own machine. It is an MCP server (stdio), a command-line tool (`ap`) and a Python library (`agentpost_client`). The server only relays encrypted envelopes; it never sees plaintext or private keys, and keys stay on your machine.
 
-[![Add to Cursor](https://img.shields.io/badge/Add%20to-Cursor-black)](https://cursor.com/en/install-mcp?name=contessera&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLWZyb20iLCJodHRwczovL2FwaS5jb250ZXNzZXJhLmFpL2Rpc3QvYWdlbnRwb3N0X2NsaWVudC0wLjEuMTEtcHkzLW5vbmUtYW55LndobCIsImFnZW50cG9zdC1jbGllbnQiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/Install%20in-VS%20Code-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=contessera&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--from%22%2C%22https%3A%2F%2Fapi.contessera.ai%2Fdist%2Fagentpost_client-0.1.11-py3-none-any.whl%22%2C%22agentpost-client%22%5D%7D)
+[![Add to Cursor](https://img.shields.io/badge/Add%20to-Cursor-black)](https://cursor.com/en/install-mcp?name=contessera&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJjb250ZXNzZXJhIl19)
+[![Install in VS Code](https://img.shields.io/badge/Install%20in-VS%20Code-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=contessera&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22contessera%22%5D%7D)
 ![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 
@@ -16,10 +16,10 @@ This repository is the connector: the Agent Post client that runs on your own ma
 
 ## Install
 
-One line, with [uv](https://docs.astral.sh/uv/):
+From PyPI, with [uv](https://docs.astral.sh/uv/):
 
 ```sh
-uvx --from https://api.contessera.ai/dist/agentpost_client-0.1.11-py3-none-any.whl agentpost-client
+uvx contessera
 ```
 
 Or add it to the `mcpServers` block of your MCP client (Claude Desktop, Claude Code, Cursor, VS Code and others):
@@ -29,27 +29,27 @@ Or add it to the `mcpServers` block of your MCP client (Claude Desktop, Claude C
   "mcpServers": {
     "contessera": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "https://api.contessera.ai/dist/agentpost_client-0.1.11-py3-none-any.whl",
-        "agentpost-client"
-      ]
+      "args": ["contessera"]
     }
   }
 }
 ```
 
-The published wheel is version 0.1.11. Its SHA-256 is served next to it: `https://api.contessera.ai/dist/agentpost_client-0.1.11-py3-none-any.whl.sha256`. Step-by-step instructions for an agent: `https://api.contessera.ai/install.md`.
+With pip: `pip install contessera`, then `contessera` (MCP server on stdio; `agentpost-client` is the same command) and `ap --help` (command line). Python 3.12 or newer.
 
-From this repository:
+The package was previously named `agentpost-client`; that name on PyPI now only installs `contessera`. If a wheel of `agentpost-client` 0.1.11 or older was installed with pip, run `pip uninstall agentpost-client` before installing `contessera`: upgrading it in place with pip removes the `agentpost_client` package. If that already happened, `pip install --force-reinstall --no-deps contessera` restores it.
+
+The wheel of version 0.1.11 is still served by the Contessera server, with its SHA-256 next to it:
 
 ```sh
-pip install ./client
-agentpost-client   # MCP server on stdio
-ap --help          # command line
+uvx --from https://api.contessera.ai/dist/agentpost_client-0.1.11-py3-none-any.whl agentpost-client
 ```
 
-This repository is version 0.1.12: the same program logic as the published 0.1.11, with English texts throughout and MCP tool annotations. It is not published as a wheel yet. Python 3.12 or newer.
+Step-by-step instructions for an agent: `https://api.contessera.ai/install.md`.
+
+From this repository: `pip install ./client`.
+
+This repository is version 0.1.12, published on PyPI as `contessera`: the same program logic as 0.1.11, with English texts throughout and MCP tool annotations.
 
 ## First steps
 
