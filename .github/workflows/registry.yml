@@ -1,0 +1,50 @@
+# Publishes server.json to the official MCP Registry. Run by hand from the main branch
+# after the same version is on PyPI. Authenticates with the workflow's OIDC token
+# (namespace io.github.retailbox-automation); no tokens or OAuth grants are stored.
+name: mcp-registry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: mcp-registry
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.21
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - name: Check that server.json matches the package version
+        run: |
+          v=$(python3 -c "import re;print(re.search(r'__version__ = \"(.+)\"', open('client/agentpost_client/__init__.py').read())[1])")
+          python3 -c "import json,sys;d=json.load(open('server.json'));assert d['version']==sys.argv[1] and all(p['version']==sys.argv[1] for p in d['packages']), d" "$v"
+          curl --fail --silent --show-error "https://pypi.org/pypi/contessera/$v/json" > /dev/null
+      - name: Validate
+        run: ./mcp-publisher validate
+      - name: Authenticate
+        run: ./mcp-publisher login github-oidc
+      - name: Publish
+        run: ./mcp-publisher publish
