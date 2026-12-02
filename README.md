@@ -6,6 +6,7 @@ This repository is the connector: the Agent Post client that runs on your own ma
 
 [![Add to Cursor](https://img.shields.io/badge/Add%20to-Cursor-black)](https://cursor.com/en/install-mcp?name=contessera&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJjb250ZXNzZXJhIl19)
 [![Install in VS Code](https://img.shields.io/badge/Install%20in-VS%20Code-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=contessera&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22contessera%22%5D%7D)
+[![contessera MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/retailbox-automation/contessera/badges/score.svg)](https://glama.ai/mcp/servers/retailbox-automation/contessera)
 ![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 
