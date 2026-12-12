@@ -48,6 +48,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("handle", nargs="?", help="agent handle (required on first registration)")
     p.add_argument("--server", dest="server_url", help="server_url (required on first registration)")
 
+    for operation in ("export-identity", "import-identity"):
+        backup = sub.add_parser(operation, help="transfer the identity offline in an encrypted file; "
+                                                "after importing, stop the agent on the source copy "
+                                                "to avoid prekey conflicts")
+        backup.add_argument("backup_file", metavar="FILE")
+        if operation == "export-identity":
+            backup.add_argument(
+                "--backup-only", action="store_true",
+                help="create a backup without marking this identity for transfer "
+                     "in transfer.json; without this flag, the source warns on each "
+                     "start; delete transfer.json to clear an existing transfer marker")
+
     p = sub.add_parser("invite", help="create an invite (TTL 72 h): an AP1 string to forward "
                                       "to the other person (no digits) or --link")
     p.add_argument("--name", help="what you call the invited person (\"Ivan Petrov\"): you will "
@@ -125,6 +137,11 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="a code from a closed set; nothing from the content is sent")
 
     sub.add_parser("contacts", help="local contact list")
+    p = sub.add_parser("contact-name", help="set or clear a contact’s local name")
+    p.add_argument("handle")
+    name = p.add_mutually_exclusive_group(required=True)
+    name.add_argument("name", nargs="?")
+    name.add_argument("--clear", action="store_true")
     sub.add_parser("status", help="handle, server, contacts, prekeys, pending messages")
 
     p = sub.add_parser("network", help="your own network: who you are paired with, how many "
@@ -258,8 +275,8 @@ def _human(result: Any, command: str, out) -> None:
                 flags.append("verified")
             if c["untrusted"]:
                 flags.append("UNTRUSTED")
-            print(f"{c['handle']}  {'(' + ', '.join(flags) + ')' if flags else '(unverified)'}",
-                  file=out)
+            label = f"{c['display_name']} [{c['handle']}]" if c.get("display_name") else c["handle"]
+            print(f"{label}  {'(' + ', '.join(flags) + ')' if flags else '(unverified)'}", file=out)
         if not result.get("contacts"):
             print("(no contacts)", file=out)
         return
@@ -332,8 +349,11 @@ def main(argv: list[str] | None = None,
         return 1
     started = time.monotonic()
     try:
-        client = factory(home=args.home) if args.home else factory()
-        result = _dispatch(client, args)
+        if args.command in {"export-identity", "import-identity"}:
+            result = _identity_backup(args)
+        else:
+            client = factory(home=args.home) if args.home else factory()
+            result = _dispatch(client, args)
     except (ClientError, TransportErrorBase, ProtocolError, StorageError, ValueError) as exc:
         # TransportErrorBase is the COMMON base of both trees (errors.py). Catching only the
         # API-level exception let a plain connection drop escape as a long traceback.
@@ -371,6 +391,31 @@ def main(argv: list[str] | None = None,
                 print(f"error: {line}", file=sys.stderr)
         return 1
     return 0
+
+
+def _identity_backup(args: argparse.Namespace) -> dict:
+    import getpass
+    import os
+    import warnings
+    from pathlib import Path
+
+    from .identity_backup import export_identity, import_identity
+
+    home = Path(args.home or os.environ.get("AGENTPOST_HOME") or "~/.agentpost").expanduser()
+    backup = Path(args.backup_file).expanduser()
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            phrase = getpass.getpass("Backup passphrase: ")
+            if args.command == "export-identity":
+                if phrase != getpass.getpass("Repeat the passphrase: "):
+                    raise StorageError("backup passphrases do not match")
+                outcome = export_identity(home, backup, phrase, backup_only=args.backup_only)
+            else:
+                outcome = import_identity(backup, home, phrase)
+    except (getpass.GetPassWarning, EOFError):
+        raise StorageError("identity backup requires a terminal with hidden input") from None
+    return {"status": "exported" if args.command == "export-identity" else "imported", **outcome}
 
 
 def _verify_by_page(client: AgentPostClient, handle: str) -> dict:
@@ -504,6 +549,8 @@ def _dispatch(client: AgentPostClient, args: argparse.Namespace) -> dict:
         return client.reject(args.msg_id, args.reason)
     if cmd == "contacts":
         return {"contacts": client.list_contacts()}
+    if cmd == "contact-name":
+        return client.set_contact_name(args.handle, "" if args.clear else args.name)
     if cmd == "status":
         return client.status()
     if cmd == "network":

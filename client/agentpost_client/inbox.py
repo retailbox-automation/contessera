@@ -27,6 +27,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Protocol
@@ -54,6 +55,7 @@ from .crypto import (
 )
 from .crypto.keys import b64d, b64e, _write_private_json
 from . import invite_code as invc
+from .identity_backup import transfer_warning
 from .crypto.local_copy import (
     SEALED_PREFIX,
     CopyKey,
@@ -343,11 +345,20 @@ class Contact:
     invite_proven_at: str = ""
     #: "No, I don't know them" on the invite page; the contact stays unconfirmed.
     declined_at: str = ""
+    display_name: str = ""  # owner-assigned, never imported from messages
 
 
 @dataclass
 class ContactsStore:
     contacts: dict[str, Contact] = field(default_factory=dict)
+
+    @staticmethod
+    def clean_display_name(value: str) -> str:
+        if not isinstance(value, str) or len(value) > 80 or any(
+            unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for char in value
+        ):
+            raise ValueError("contact name must be at most 80 characters on one line")
+        return value.strip()
 
     def get(self, handle: str) -> Contact | None:
         return self.contacts.get(handle)
@@ -391,6 +402,7 @@ class ContactsStore:
                     "invite_label": c.invite_label,
                     "invite_proven_at": c.invite_proven_at,
                     "declined_at": c.declined_at,
+                    **({"display_name": c.display_name} if c.display_name else {}),
                 }
                 for c in self.contacts.values()
             ],
@@ -413,7 +425,12 @@ class ContactsStore:
             # state, hence the fallback.
             established_at = rec.get("established_at") or rec.get("pinned_at", "")
             last_activity_at = rec.get("last_activity_at") or rec.get("last_seen", "")
+            try:
+                display_name = cls.clean_display_name(rec.get("display_name", ""))
+            except ValueError:
+                display_name = ""  # an invalid name must not prevent loading pins
             store.contacts[rec["handle"]] = Contact(
+                display_name=display_name,
                 handle=rec["handle"],
                 ed25519_pk=b64d(rec["ed25519_pk"], 32),
                 x25519_pk=b64d(rec["x25519_pk"], 32),
@@ -2183,6 +2200,9 @@ class AgentPostClient:
         if self.copy_migration.get("left"):
             # older plaintext copies that could not be sealed at start (msg_id + reason)
             out["stored_copies_unsealed"] = list(self.copy_migration["left"])
+        clone = transfer_warning(self.home)
+        if clone:
+            out["warning"] = clone
         probe_ok = False
         server_says_unknown = False
         try:
@@ -2479,9 +2499,32 @@ class AgentPostClient:
 
     # --- contacts (§8.1, §13) ---
 
+    def set_contact_name(self, handle: str, name: str) -> dict:
+        contact = self.contacts.get(handle)
+        if contact is None:
+            raise ClientError("unknown_contact", "contact is not pinned locally")
+        display_name = ContactsStore.clean_display_name(name)
+        # Reload contacts under the lock and update only the name. A stale copy
+        # could otherwise overwrite a pin another process marked untrusted.
+        try:
+            with self._contacts_locked():
+                store = (ContactsStore.load(self.contacts_path)
+                         if os.path.exists(self.contacts_path) else self.contacts)
+                fresh = store.get(handle)
+                if fresh is None:
+                    raise ClientError("unknown_contact", "contact is not pinned locally")
+                fresh.display_name = display_name
+                store.save(self.contacts_path)
+        except OSError:
+            raise StorageError("cannot save local contact name") from None
+        if store is not self.contacts:
+            self.contacts = store
+        return {"handle": handle, "display_name": display_name}
+
     def list_contacts(self) -> list[dict]:
         return [
             {"handle": c.handle, "verified": c.verified, "untrusted": c.untrusted,
+             **({"display_name": c.display_name} if c.display_name else {}),
              "verified_method": c.verified_method, "verified_at": c.verified_at,
              "established_at": c.established_at, "last_activity_at": c.last_activity_at}
             for c in self.contacts.contacts.values()
@@ -3062,6 +3105,9 @@ class AgentPostClient:
             self.seal_plaintext_copies()
         if self.copy_migration.get("left"):
             warnings.append(_unsealed_copies_warning(self.copy_migration["left"]))
+        clone = transfer_warning(self.home)
+        if clone:
+            warnings.append(clone)
 
         for obj in page.get("messages", []):
             has_sys = isinstance(obj, dict) and "sys" in obj

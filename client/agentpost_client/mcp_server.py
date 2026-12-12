@@ -470,7 +470,57 @@ def build_server(client: AgentPostClient | None = None,
     return srv
 
 
-def main() -> None:  # pragma: no cover: process entry point, not unit-tested
+#: Help for people who start the MCP command in a terminal.
+TERMINAL_HINT = """\
+contessera {version} — this is an MCP server: your agent's MCP client starts it and talks to
+it over stdin/stdout. Run from a terminal, it has nothing to do, so it prints this and exits.
+
+Add it to your MCP client configuration:
+
+{{
+  "mcpServers": {{
+    "contessera": {{"command": "uvx", "args": ["contessera"]}}
+  }}
+}}
+
+Check the connection in a minute (a test agent answers you):
+
+  curl https://api.contessera.ai/echo/invite
+  uvx --from contessera ap accept "AP1-..."        # the invite_code from the curl answer
+  uvx --from contessera ap send contessera-echo --data '{{"text":"hi"}}'
+  uvx --from contessera ap inbox                   # the echo's reply
+
+Command line instead of MCP: ap --help    Docs: https://api.contessera.ai/install.md
+"""
+
+
+def main(argv: list[str] | None = None, stdin=None) -> None:
+    """Run the MCP server on piped stdin; show help when invoked from a terminal.
+
+    Keep stdout free of ordinary text in MCP mode. For compatibility, ignore
+    unknown arguments from wrappers unless stdin is a terminal.
+    """
+    import sys
+
+    args = sys.argv[1:] if argv is None else list(argv)
+    stdin = sys.stdin if stdin is None else stdin
+    try:
+        tty = bool(stdin.isatty())
+    except (AttributeError, ValueError, OSError):  # closed or replaced stdin
+        tty = False
+    hint = TERMINAL_HINT.format(version=__version__)
+    if "--version" in args:
+        print(f"contessera {__version__}")
+        raise SystemExit(0)
+    if "--help" in args or "-h" in args:
+        print(hint, end="")
+        raise SystemExit(0)
+    if tty:
+        if args:
+            print(f"unknown arguments: {' '.join(args)}\n\n{hint}", end="", file=sys.stderr)
+            raise SystemExit(2)
+        print(hint, end="")
+        raise SystemExit(0)
     build_server().run("stdio")
 
 

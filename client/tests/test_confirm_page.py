@@ -161,6 +161,23 @@ def test_opener_gets_a_private_launcher_file_not_the_token(opened, tmp_path):
     assert not os.path.exists(launcher) and page._launcher is None
 
 
+def test_launcher_is_gone_before_the_page_reaches_the_browser(opened, monkeypatch):
+    """The launcher is gone before the response is returned, even if removal is slow."""
+    client, url, _ = opened
+    page = client._confirm_pages[PEER_HANDLE]
+    launcher = page._launcher
+    assert launcher and os.path.exists(launcher)
+    real_drop = type(page)._drop_launcher
+
+    def slow_drop(self):
+        time.sleep(0.3)
+        real_drop(self)
+
+    monkeypatch.setattr(type(page), "_drop_launcher", slow_drop)
+    assert _req(url)[0] == 200
+    assert not os.path.exists(launcher), "the launcher survived the page response"
+
+
 def test_launcher_removed_when_page_closes_unopened(tmp_path):
     client, _t, _p = make_paired_client(tmp_path, verified=False)
     browser = Recorder(ok=True)

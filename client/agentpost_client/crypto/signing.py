@@ -65,16 +65,45 @@ def verify_api_signature(sign_pk: bytes, method: str, path: str, body: bytes,
         return False
 
 
+AUTH_V2_DOMAIN = b"agentpost-auth-v2\x00"
+REGISTER_V2_DOMAIN = b"agentpost-register-v2\x00"
+
+
+def api_signing_input_v2(method: str, authority: str, path: str, query: bytes, body: bytes,
+                         timestamp: int, nonce: str) -> bytes:
+    """§5.2.1: domain, then seven decimal-length-prefixed fields: method, authority,
+    raw path, raw query without '?', hex SHA-256 of the body, X-Timestamp and X-Nonce."""
+    fields = (
+        method.upper().encode("ascii"), authority.lower().encode("ascii"), path.encode("ascii"), query,
+        hashlib.sha256(body).hexdigest().encode("ascii"), str(int(timestamp)).encode("ascii"),
+        nonce.encode("ascii"),
+    )
+    return AUTH_V2_DOMAIN + b"".join(str(len(value)).encode("ascii") + b":" + value for value in fields)
+
+
+def register_proof_input(handle: str, ed25519_pk: bytes, x25519_pk: bytes) -> bytes:
+    """§6.1.1: input signed by the v2 registration proof of possession."""
+    return REGISTER_V2_DOMAIN + handle.encode("ascii") + b"\x00" + ed25519_pk + x25519_pk
+
+
 def build_auth_headers(sign_seed: bytes, handle: str, method: str, path: str, body: bytes,
-                       timestamp: int, nonce: str | None = None) -> dict[str, str]:
-    """The four §5.1 headers."""
+                       timestamp: int, nonce: str | None = None, *,
+                       authority: str | None = None, query: bytes = b"") -> dict[str, str]:
+    """The §5.1 headers; supplying authority enables HTTP v2 signing."""
     nonce = nonce if nonce is not None else generate_nonce()
-    return {
+    headers = {
         "X-Agent-Handle": handle,
         "X-Timestamp": str(int(timestamp)),
         "X-Nonce": nonce,
-        "X-Signature": sign_api_request(sign_seed, method, path, body, timestamp, nonce),
     }
+    if authority is None:
+        headers["X-Signature"] = sign_api_request(sign_seed, method, path, body, timestamp, nonce)
+        return headers
+
+    payload = api_signing_input_v2(method, authority, path, query, body, timestamp, nonce)
+    headers["X-AgentPost-Auth-Version"] = "2"
+    headers["X-Signature"] = _b64e(nacl.signing.SigningKey(sign_seed).sign(payload).signature)
+    return headers
 
 
 # ---------------------------------------------------------------------------

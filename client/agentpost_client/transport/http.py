@@ -135,6 +135,7 @@ _INVITE_CODES = frozenset({"invite_not_found", "invite_expired_or_used", "cannot
 # Other codes of the §7 summary table are ValidationError; codes NOT listed anywhere get the base class
 _VALIDATION_CODES = frozenset({
     "invalid_encoding", "missing_content_type", "malformed_json", "envelope_too_large",
+    "request_too_large",
     "invalid_handle_format", "reserved_handle", "invalid_public_key",
     "duplicate_prekey_id", "too_many_prekeys", "invalid_prekey_signature",
     "prekey_quota_exceeded", "sender_mismatch", "malformed_envelope",
@@ -214,7 +215,11 @@ class AgentPostHTTP:
         on_low_prekeys: Callable[[int], Awaitable[None]] | None = None,
         low_watermark: int = PREKEY_LOW_WATERMARK,
         allow_http: bool = False,
+        auth_version: int = 1,
     ) -> None:
+        if auth_version not in (1, 2):
+            raise ValueError("auth_version must be 1 or 2")
+        self._auth_version = auth_version
         parts = urlsplit(server_url)
         if parts.scheme == "http":
             if not allow_http and parts.hostname not in _LOCAL_HOSTS:
@@ -272,18 +277,22 @@ class AgentPostHTTP:
         headers: dict[str, str] = {}
         if raw:
             headers["Content-Type"] = "application/json"  # §2.2: required on a request with a body
-        if authenticated:
-            if self.handle is None or self._sign_seed is None:
-                raise TransportError("authenticated request requires handle and sign_seed")
-            headers.update(
-                build_auth_headers(
-                    self._sign_seed, self.handle, method, path, raw, int(self._clock())
-                )
-            )
+        if authenticated and (self.handle is None or self._sign_seed is None):
+            raise TransportError("authenticated request requires handle and sign_seed")
         try:
-            response = await self._client.request(
+            request = self._client.build_request(
                 method, path, params=params, content=raw if raw else None, headers=headers
             )
+            if authenticated:
+                signed_path = path
+                options = {}
+                if self._auth_version == 2:
+                    signed_path = request.url.raw_path.partition(b"?")[0].decode("ascii")
+                    options = {"authority": request.headers["host"], "query": request.url.query}
+                request.headers.update(build_auth_headers(
+                    self._sign_seed, self.handle, method, signed_path, raw, int(self._clock()), **options
+                ))
+            response = await self._client.send(request)
         except httpx.HTTPError as exc:
             raise TransportFailure(f"{method} {path}: {exc.__class__.__name__}") from exc
 

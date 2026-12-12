@@ -1,0 +1,11 @@
+{
+  "domain_hex": "6167656e74706f73742d72656769737465722d763200",
+  "ed25519_pk_b64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "handle": "dmitry-orchestrator",
+  "identity_sign_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "proof_b64": "socTSytQAvydpgr1/y9pcNu64XwEWecXK+dlM15RLe/dZf5sal3LtbjTYYr7+4zcAfmHq+osNacjv+z8jB12Cg==",
+  "protocol_ref": "§6.1.1",
+  "signing_input_b64": "YWdlbnRwb3N0LXJlZ2lzdGVyLXYyAGRtaXRyeS1vcmNoZXN0cmF0b3IAA6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg1gHLWNliA0a7qMprfkSE4OFHtIaKOO3XpZdDSzRZiVA==",
+  "vector": "V-REGISTER-V2",
+  "x25519_pk_b64": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ="
+}

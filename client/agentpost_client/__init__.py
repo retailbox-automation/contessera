@@ -5,6 +5,6 @@ test_version_is_single_sourced): mcp_server and `ap status` take it from here, s
 published wheel, the MCP handshake and the status output never disagree.
 """
 
-__version__ = "0.1.12"
+__version__ = "0.1.13"
 
 __all__ = ["__version__"]

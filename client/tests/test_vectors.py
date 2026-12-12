@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import nacl.signing
 import pytest
 
 from agentpost_client.crypto import (
@@ -191,7 +192,35 @@ def test_v_invite():
 
 @pytest.mark.parametrize("name", [
     "v-auth.json", "v-prekey-sig.json", "v-x3dh.json", "v-envelope-sig.json", "v-safety.json",
-    "v-invite.json",
+    "v-invite.json", "v-auth-v2.json", "v-register-v2.json",
 ])
 def test_all_vector_files_committed(name):
     assert (VECTORS_DIR / name).exists()
+
+
+def test_v_auth_v2():
+    """§5.2.1: v2 signing input and signature match the published vector bytes."""
+    from agentpost_client.crypto.signing import api_signing_input_v2
+
+    vec = _load("v-auth-v2.json")
+    seed = bytes.fromhex(vec["identity_sign_seed_hex"])
+    assert len(vec["cases"]) >= 5
+    for case in vec["cases"]:
+        got = api_signing_input_v2(case["method"], case["authority"], case["path"],
+                                   case["query_utf8"].encode("ascii"), case["body_utf8"].encode("utf-8"),
+                                   case["timestamp"], case["nonce"])
+        assert base64.b64encode(got).decode() == case["signing_input_b64"], case["name"]
+        assert got.startswith(bytes.fromhex(vec["domain_hex"]))
+        sig = nacl.signing.SigningKey(seed).sign(got).signature
+        assert base64.b64encode(sig).decode() == case["signature_b64"], case["name"]
+
+
+def test_v_register_v2():
+    """§6.1.1: proof of possession in a v2 registration."""
+    from agentpost_client.crypto.signing import register_proof_input
+
+    vec = _load("v-register-v2.json")
+    got = register_proof_input(vec["handle"], _b64d(vec["ed25519_pk_b64"]), _b64d(vec["x25519_pk_b64"]))
+    assert base64.b64encode(got).decode() == vec["signing_input_b64"]
+    sig = nacl.signing.SigningKey(bytes.fromhex(vec["identity_sign_seed_hex"])).sign(got).signature
+    assert base64.b64encode(sig).decode() == vec["proof_b64"]

@@ -6,9 +6,14 @@ A thin layer: knows the paths, body shapes and §6/§7 codes; does no cryptograp
 
 from __future__ import annotations
 
+import base64
 import re
+from uuid import UUID
 from urllib.parse import urlsplit
 
+from nacl.signing import SigningKey
+
+from ..crypto.signing import register_proof_input
 from .http import AgentPostHTTP, EnvelopeTooLarge, serialize_body
 
 # §14.1: unpadded base64url of 32 bytes -> exactly 43 characters
@@ -42,15 +47,19 @@ class AgentPostAPI:
 
     # --- §6.1 ---
 
-    async def register(self, handle: str, ed25519_pk: str, x25519_pk: str) -> dict:
-        """POST /v1/agents/register (public, §5.5). 201: new; 200: an idempotent repeat
-        with the same BOTH keys (§4.4)."""
-        resp = await self.http.request(
-            "POST",
-            "/v1/agents/register",
-            body={"handle": handle, "ed25519_pk": ed25519_pk, "x25519_pk": x25519_pk},
-            authenticated=False,
-        )
+    async def register(
+        self, handle: str, ed25519_pk: str, x25519_pk: str, *, proof_seed: bytes | None = None
+    ) -> dict:
+        """Register under §6.1; providing proof_seed enables proof of possession."""
+        path = "/v1/agents/register"
+        body = {"handle": handle, "ed25519_pk": ed25519_pk, "x25519_pk": x25519_pk}
+        if proof_seed is not None:
+            ed_raw = base64.b64decode(ed25519_pk, validate=True)
+            x_raw = base64.b64decode(x25519_pk, validate=True)
+            payload = register_proof_input(handle, ed_raw, x_raw)
+            body["proof"] = base64.b64encode(SigningKey(proof_seed).sign(payload).signature).decode("ascii")
+            path += "/v2"
+        resp = await self.http.request("POST", path, body=body, authenticated=False)
         data = resp.json()
         data["created"] = resp.status_code == 201
         return data
@@ -83,6 +92,23 @@ class AgentPostAPI:
         body = {"invite_proof": invite_proof} if invite_proof else {}
         resp = await self.http.request("POST", f"/v1/invites/{token}/accept", body=body)
         return resp.json()
+
+    async def list_invites(self) -> dict:
+        return (await self.http.request("GET", "/v1/invites")).json()
+
+    async def revoke_invite(self, token_or_url: str) -> dict:
+        token = invite_token_from(token_or_url)
+        return (await self.http.request("DELETE", f"/v1/invites/{token}")).json()
+
+    async def unpair(self, handle: str) -> dict:
+        if not _HANDLE_RE.fullmatch(handle):
+            raise ValueError("invalid contact handle")
+        return (await self.http.request("DELETE", f"/v1/contacts/{handle}")).json()
+
+    async def block_contact(self, handle: str) -> dict:
+        if not _HANDLE_RE.fullmatch(handle):
+            raise ValueError("invalid contact handle")
+        return (await self.http.request("PUT", f"/v1/contacts/{handle}/block")).json()
 
     # --- §6.8 ---
 
@@ -117,6 +143,11 @@ class AgentPostAPI:
             params["offset"] = offset
         resp = await self.http.request("GET", "/v1/messages", params=params or None)
         return resp.json()
+
+    async def message_status(self, msg_id: str) -> dict:
+        """Get delivery metadata for your own message by UUID."""
+        key = UUID(msg_id)
+        return (await self.http.request("GET", f"/v1/messages/{key}/status")).json()
 
     async def ack(self, msg_ids: list[str]) -> dict:
         """POST /v1/messages/ack -> {acked, already_acked}; always 200, idempotent (§15.3)."""

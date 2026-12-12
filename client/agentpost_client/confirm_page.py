@@ -610,8 +610,9 @@ class _Handler(BaseHTTPRequestHandler):
                                       remaining, lang, self.path.split("?", 1)[0])
         else:
             body = render_form(page.handle, page.code, page.established_at, remaining)
+        # Remove the launcher before returning the rendered page to the browser.
+        page._drop_launcher()
         self._send(200, body)
-        page._drop_launcher()  # the page was shown, the launcher is no longer needed
 
     def do_POST(self) -> None:  # noqa: N802
         if not self._gate():

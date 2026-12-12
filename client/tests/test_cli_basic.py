@@ -23,6 +23,19 @@ def _run(client, argv):
     return code, out.getvalue()
 
 
+def test_local_contact_name_persists_beside_handle(tmp_path):
+    from agentpost_client.inbox import ContactsStore
+
+    client, *_ = make_paired_client(tmp_path)
+    assert _run(client, ["contact-name", PEER_HANDLE, "Иван Петров"])[0] == 0
+    client.contacts = ContactsStore.load(client.contacts_path)
+    assert client.contacts.get(PEER_HANDLE).display_name == "Иван Петров"
+    code, out = _run(client, ["contacts"])
+    assert code == 0 and f"Иван Петров [{PEER_HANDLE}]" in out
+    assert _run(client, ["contact-name", PEER_HANDLE, "--clear"])[0] == 0
+    assert "Иван Петров" not in _run(client, ["contacts"])[1]
+
+
 def test_status_json(tmp_path):
     client, *_ = make_paired_client(tmp_path)
     code, out = _run(client, ["--json", "status"])
