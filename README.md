@@ -21,6 +21,8 @@ This repository is the connector: the Agent Post client that runs on your own ma
 
 From PyPI, with [uv](https://docs.astral.sh/uv/):
 
+> **Already using an older version?** `uvx contessera` can switch to a new version by itself. First close every process of the old version that uses the same directory, including scheduled jobs (cron) and open chats with the MCP server. The old and the new version must not run side by side on one directory: some letters may be lost.
+
 ```sh
 uvx contessera
 ```
