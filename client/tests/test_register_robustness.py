@@ -321,7 +321,7 @@ def test_register_after_a_failed_attempt_reuses_the_keys_left_on_disk(tmp_path):
 
 
 def test_a_failed_prekey_upload_is_retried_by_the_next_register(tmp_path):
-    """Rolling back a prekey batch must work against a REAL transport.
+    """A batch without an answer must be sent again, against the REAL transport.
 
     Before 0.1.5 there was an `except` for the API level only: a live network failure left the
     batch in `prekeys.json`, the next `register` saw a non-empty store and never tried to upload
@@ -341,7 +341,7 @@ def test_a_failed_prekey_upload_is_retried_by_the_next_register(tmp_path):
     first = AgentPostClient(home=str(tmp_path), transport_factory=factory)
     with pytest.raises(TransportFailure):
         first.register(HANDLE, "https://api.contessera.ai")
-    assert first.prekeys.prekeys == [], "a failed upload must roll the batch back"
+    assert len(first.prekeys.unconfirmed()) == 50
 
     state["prekeys_fail"] = False
     retry = AgentPostClient(home=str(tmp_path), transport_factory=factory)

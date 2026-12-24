@@ -188,6 +188,9 @@ class Prekey:
     retain: bool = False
     used_msg_id: str = ""
     used_at: str = ""
+    #: The outcome of the upload is unknown: no answer from the server. It may have accepted the batch
+    #: and be handing it out already, so the half is kept and the next upload sends the same batch.
+    unconfirmed: bool = False
 
     @property
     def available(self) -> bool:
@@ -247,6 +250,9 @@ class PrekeyStore:
     def retained(self) -> list[Prekey]:
         return [p for p in self.prekeys if p.used and p.retain]
 
+    def unconfirmed(self) -> list[Prekey]:
+        return [p for p in self.prekeys if p.unconfirmed and not p.used]
+
     def mark_used(self, prekey_id: int, msg_id: str, used_at: str = "") -> None:
         """§12 step 7: decryption succeeded -> the record is marked used and retained until
         a confirmed ack; it is no longer handed to the server as free."""
@@ -281,6 +287,8 @@ class PrekeyStore:
             if p.used:  # older files do not carry these fields; do not write them for free records
                 rec.update({"used": True, "retain": p.retain,
                             "used_msg_id": p.used_msg_id, "used_at": p.used_at})
+            if p.unconfirmed:
+                rec["unconfirmed"] = True
             out.append(rec)
         return {
             "schema_version": PREKEYS_SCHEMA_VERSION,
@@ -306,6 +314,7 @@ class PrekeyStore:
                        used=bool(rec.get("used", False)),
                        retain=bool(rec.get("retain", False)),
                        used_msg_id=rec.get("used_msg_id", "") or "",
-                       used_at=rec.get("used_at", "") or "")
+                       used_at=rec.get("used_at", "") or "",
+                       unconfirmed=bool(rec.get("unconfirmed", False)))
             )
         return store

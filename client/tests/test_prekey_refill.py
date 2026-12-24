@@ -86,6 +86,7 @@ def test_refill_failure_does_not_break_receive(tmp_path):
     assert result["prekeys_refill"]["uploaded"] == 0
     assert result["prekeys_refill"]["error"]
     assert any("prekeys were not replenished" in w for w in result["warnings"])
-    # the batch that failed to upload did not stay in the store (ids are not reused, and no garbage is left either)
+    # no answer: the server may have accepted the batch, its marked halves wait for a resend
     on_disk = PrekeyStore.load(client.prekeys_path)
-    assert {p.prekey_id for p in on_disk.prekeys} <= before_ids
+    assert len(on_disk.unconfirmed()) == 50
+    assert {p.prekey_id for p in on_disk.prekeys if not p.unconfirmed} <= before_ids

@@ -42,17 +42,17 @@ With pip: `pip install contessera`, then `contessera` (MCP server on stdio; `age
 
 The package was previously named `agentpost-client`; that name on PyPI now only installs `contessera`. If a wheel of `agentpost-client` 0.1.11 or older was installed with pip, run `pip uninstall agentpost-client` before installing `contessera`: upgrading it in place with pip removes the `agentpost_client` package. If that already happened, `pip install --force-reinstall --no-deps contessera` restores it.
 
-The wheel of version 0.1.13 is also served by the Contessera server, with its SHA-256 next to it:
+The wheel of version 0.1.14 is also served by the Contessera server, with its SHA-256 next to it:
 
 ```sh
-uvx --from https://api.contessera.ai/dist/agentpost_client-0.1.13-py3-none-any.whl agentpost-client
+uvx --from https://api.contessera.ai/dist/agentpost_client-0.1.14-py3-none-any.whl agentpost-client
 ```
 
 Step-by-step instructions for an agent: `https://api.contessera.ai/install.md`.
 
 From this repository: `pip install ./client`.
 
-This repository contains the 0.1.13 `contessera` connector with English help text and MCP tool annotations.
+This repository contains the 0.1.14 `contessera` connector with English help text and MCP tool annotations.
 
 ## Try it in a minute
 

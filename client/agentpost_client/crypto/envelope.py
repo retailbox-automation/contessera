@@ -33,6 +33,10 @@ KNOWN_ALGS = (ALG, ALG_NOPREKEY)
 
 ENVELOPE_MAX_BYTES = 8 * 1024 * 1024  # §4.2
 
+#: Plaintext nested deeper than this counts as unparseable: the disk copy, the display and the
+#: printout would run at the very recursion limit, and a parsed letter would break the next step.
+PLAINTEXT_MAX_DEPTH = 512
+
 #: Normative format of `schema` and `content_type` (§10.1). Both fields are shown to the
 #: model (including the reduced view of an UNconfirmed sender, where all other content is
 #: hidden), so without a format and a length cap they would be a free-text channel of any
@@ -91,6 +95,8 @@ def build_plaintext(content_type: str, schema: str, data, note: str | None = Non
     obj = {"content_type": content_type, "schema": schema, "data": data}
     if note is not None:
         obj["note"] = note
+    if _too_deep(obj):  # the recipient would reject such a letter
+        raise ValueError(f"message is nested deeper than {PLAINTEXT_MAX_DEPTH} levels")
     return obj
 
 
@@ -106,7 +112,7 @@ def aead_encrypt(key: bytes, plaintext: bytes, nonce: bytes | None = None) -> tu
 def aead_decrypt(key: bytes, nonce: bytes, ciphertext: bytes) -> bytes:
     try:
         return nacl.bindings.crypto_aead_xchacha20poly1305_ietf_decrypt(ciphertext, b"", nonce, key)
-    except nacl.exceptions.CryptoError as exc:
+    except (nacl.exceptions.CryptoError, ValueError) as exc:  # ValueError: shorter than the AEAD tag
         raise RejectedDecryptionFailed(str(exc)) from exc
 
 
@@ -197,8 +203,19 @@ def _validate_envelope_structure(envelope: dict) -> None:
             raise RejectedMalformedEnvelope("ext must be a JSON object")
         try:
             _reject_floats(ext, "ext")
-        except ValueError as exc:
-            raise RejectedMalformedEnvelope(str(exc)) from exc
+        except (ValueError, RecursionError) as exc:
+            raise RejectedMalformedEnvelope(f"ext: {exc}") from exc
+
+
+def _too_deep(value) -> bool:
+    """Nested deeper than PLAINTEXT_MAX_DEPTH; walks without recursion."""
+    level = [value]
+    for _ in range(PLAINTEXT_MAX_DEPTH):
+        level = [child for item in level if isinstance(item, (dict, list))
+                 for child in (item.values() if isinstance(item, dict) else item)]
+        if not level:
+            return False
+    return any(isinstance(item, (dict, list)) for item in level)
 
 
 def open_envelope(
@@ -221,7 +238,7 @@ def open_envelope(
 
     # Step 2.5: a known alg; never try to guess the scheme
     alg = envelope["enc"]["alg"]
-    if alg not in KNOWN_ALGS:
+    if not isinstance(alg, str) or alg not in KNOWN_ALGS:
         raise RejectedUnknownAlg(f"unknown enc.alg: {alg!r}")
 
     # Step 3: the local private prekey (normal path) or null + `-noprekey` (§9.2)
@@ -242,7 +259,7 @@ def open_envelope(
         eph_pk = _b64d(envelope["enc"]["eph_pk"], 32)
         nonce = _b64d(envelope["enc"]["nonce"], 24)
         ciphertext = _b64d(envelope["ciphertext"])
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise RejectedMalformedEnvelope(f"base64 field decode failed: {exc}") from exc
 
     # Step 4 (degenerate DH, inside receiver_derive) + key derivation
@@ -251,11 +268,15 @@ def open_envelope(
     # Step 5: AEAD decryption
     pt_bytes = aead_decrypt(key, nonce, ciphertext)
 
-    # Step 6: valid UTF-8 JSON with the required §10.1 fields
+    # Step 6: valid UTF-8 JSON with the mandatory fields of §10.1. ValueError covers more than
+    # JSONDecodeError (Python refuses numbers longer than 4300 digits), RecursionError covers nesting.
+    # All of it must become a regular refusal, otherwise one letter closes the whole mailbox.
     try:
         plaintext = json.loads(pt_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RejectedMalformedPlaintext(str(exc)) from exc
+    except (ValueError, RecursionError) as exc:
+        raise RejectedMalformedPlaintext(f"plaintext is not JSON: {type(exc).__name__}") from exc
+    if _too_deep(plaintext):
+        raise RejectedMalformedPlaintext("plaintext is nested too deeply")
     if not isinstance(plaintext, dict):
         raise RejectedMalformedPlaintext("plaintext is not a JSON object")
     for req in ("content_type", "schema", "data"):

@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentpost-client"
-version = "0.1.13"
+version = "0.1.14"
 description = "Former name of the Contessera connector. Installs contessera."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["contessera==0.1.13"]
+dependencies = ["contessera==0.1.14"]
 
 [project.urls]
 Homepage = "https://github.com/retailbox-automation/contessera"

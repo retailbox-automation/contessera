@@ -28,7 +28,7 @@ import tempfile
 import threading
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Protocol
 from urllib.parse import urlparse
@@ -1168,6 +1168,32 @@ def invite_share_text(code: str, auth: str) -> str:
     )
 
 
+@dataclass
+class _Poll:
+    """One check_inbox call: what was asked for and what was collected."""
+
+    ack: bool
+    spool: bool
+    include_unverified: bool
+    known_schemas: dict[str, Callable[[Any], None]]
+    messages: list[dict]
+    system: list[dict]
+    rejected: list[dict]
+    warnings: list[str]
+    to_ack: list[str]
+    spooled: list[dict]
+    summarized: list[str]
+    full_usage: list[int]
+    prekey_by_msg: dict[str, Any]
+    #: letters the client itself stumbled on: they stay on the server
+    failed: list[dict] = field(default_factory=list)
+    current: Any = None
+
+    def walk(self, rows: list) -> Any:
+        for self.current in rows:
+            yield self.current
+
+
 def withhold_incoming(envelope: dict, plaintext: dict) -> dict:
     """Reduced view of an incoming message from an UNconfirmed contact.
 
@@ -1178,7 +1204,7 @@ def withhold_incoming(envelope: dict, plaintext: dict) -> dict:
     """
     try:
         size_bytes = len(json.dumps(plaintext, ensure_ascii=False).encode("utf-8"))
-    except (TypeError, ValueError):  # pragma: no cover: the plaintext is already parsed as JSON
+    except (TypeError, ValueError, RecursionError):  # a lone surrogate in a string is a ValueError
         size_bytes = None
     sender = envelope.get("from", "")
     return {
@@ -1216,6 +1242,46 @@ class ClientError(Exception):
         self.message = message
 
 
+class HomeLocked(ClientError):
+    """Another process holds the lock of a state file longer than the wait limit."""
+
+    def __init__(self, path: str, timeout: float):
+        super().__init__("home_locked", f"{path} is held by another Agent Post process for more than "
+                                        f"{timeout:g}s; retry when it finishes")
+
+
+#: How long to wait for somebody else's lock on a state file. Only reads and writes happen under it,
+#: so only a hung or stopped process holds it longer, and waiting for that forever is wrong.
+LOCK_WAIT = 30.0
+#: The prekey upload holds its own lock for the whole network request.
+PREKEY_UPLOAD_WAIT = 60.0
+
+
+@contextlib.contextmanager
+def _flock(path: str, timeout: float = LOCK_WAIT):
+    """Exclusive flock on the file `path`; not reentrant. When the process dies,
+    the system releases the lock."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover — not POSIX: no locking
+            fcntl = None
+        deadline = time.monotonic() + timeout
+        while fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise HomeLocked(path, timeout) from None
+                time.sleep(0.02)
+        yield
+    finally:
+        os.close(fd)  # closing the descriptor releases the flock
+
+
 #: Pauses before RETRIES of `POST /v1/agents/register`: three retries, 1/2/4 seconds, i.e. at
 #: most four requests and <=7 seconds of waiting. A retry is legitimate because registration
 #: is idempotent by design (§4.4: the same handle with the same TWO keys -> 200, no new
@@ -1241,6 +1307,16 @@ def _register_retryable(exc: BaseException) -> bool:
     return isinstance(status, int) and status >= 500
 
 
+def _server_refused(exc: BaseException) -> bool:
+    """The server answered with a clear refusal, so the request was not executed. Anything else (no
+    answer, a proxy 5xx, an unreadable answer) does not say whether it was; neither does
+    `replay_detected`: the refusal went to a second copy of the request, repeated by a proxy."""
+    if getattr(exc, "transient", False) or getattr(exc, "error", "") == "replay_detected":
+        return False
+    status = getattr(exc, "status_code", 0) or getattr(exc, "status", 0)
+    return isinstance(status, int) and 400 <= status < 500 and status != 408
+
+
 def _is_agent_not_found(exc: BaseException) -> bool:
     """§5.6 `agent_not_found`: the server does not know this handle; only we have the keys."""
     return getattr(exc, "error", "") == "agent_not_found"
@@ -1252,6 +1328,40 @@ REGISTRATION_INCOMPLETE_HINT = (
     "does not know this handle. This is not a lost identity — repeat `ap register` (it is "
     "idempotent and reuses the keys already on disk)."
 )
+
+
+def _prekeys_snapshot(store: PrekeyStore) -> dict[int, tuple]:
+    return {p.prekey_id: (p.used, p.retain, p.used_msg_id) for p in store.prekeys}
+
+
+def merge_prekeys(base: dict[int, tuple], mine: PrekeyStore, disk: PrekeyStore,
+                  spent: Callable[[], set[str]] = set) -> None:
+    """Merge the changes on disk into `mine`: add new records of others, accept their "used" marks
+    and deletions. Records deleted here do not come back.
+
+    A record missing on disk counts as deleted only when the key is already spent: marked, or listed
+    in the journal (`spent`: the keys themselves, not their numbers, because the numbers repeat for a
+    new identity in the same directory). Nobody deletes a free key, but it can vanish: clients up to 0.1.13
+    the whole file from memory and do not know the other batch. The server is handing those keys out."""
+    on_disk = {p.prekey_id: p for p in disk.prekeys}
+    gone = {p.prekey_id for p in mine.prekeys if p.prekey_id not in on_disk and p.prekey_id in base}
+    if gone:
+        dead = spent()
+        mine.prekeys = [p for p in mine.prekeys if p.prekey_id not in gone
+                        or not (p.used or b64e(p.pk) in dead)]
+    own = {p.prekey_id: p for p in mine.prekeys}
+    for pid, other in on_disk.items():
+        if pid not in own:
+            # an old client put a journaled key back on disk: reviving it would accept a replayed letter
+            if pid not in base and (other.used or b64e(other.pk) not in spent()):
+                mine.prekeys.append(replace(other))
+            continue
+        if not other.unconfirmed:
+            own[pid].unconfirmed = False  # a confirmation is never revoked
+        if other.used and not own[pid].used:
+            own[pid].used, own[pid].retain = True, other.retain
+            own[pid].used_msg_id, own[pid].used_at = other.used_msg_id, other.used_at
+    mine.next_prekey_id = max(mine.next_prekey_id, disk.next_prekey_id)
 
 
 class AgentPostClient:
@@ -1365,24 +1475,40 @@ class AgentPostClient:
         rejected.
         """
         if self._handled_ids is None or self._spent_prekey_ids is None:
-            ids: list[str] = []
-            spent: list[int] = []
-            try:
-                with open(self.handled_path, encoding="utf-8") as f:
-                    obj = json.load(f)
-                if isinstance(obj, dict):
-                    if isinstance(obj.get("msg_ids"), list):
-                        ids = [m for m in obj["msg_ids"] if isinstance(m, str)]
-                    if isinstance(obj.get("spent_prekey_ids"), list):
-                        spent = [i for i in obj["spent_prekey_ids"]
-                                 if isinstance(i, int) and not isinstance(i, bool)]
-            except (OSError, ValueError):
-                ids, spent = [], []
-            self._handled_ids = ids[-HANDLED_JOURNAL_MAX:]
-            self._spent_prekey_ids = spent[-HANDLED_JOURNAL_MAX:]
+            self._handled_ids, self._spent_prekey_ids = self._read_handled()
         return self._handled_ids, self._spent_prekey_ids
 
-    def _remember_handled(self, msg_ids: list[str], prekey_ids: list[int] | None = None) -> None:
+    def _read_handled(self) -> tuple[list[str], list[int]]:
+        ids: list[str] = []
+        spent: list[int] = []
+        try:
+            with open(self.handled_path, encoding="utf-8") as f:
+                obj = json.load(f)
+            if isinstance(obj, dict):
+                if isinstance(obj.get("msg_ids"), list):
+                    ids = [m for m in obj["msg_ids"] if isinstance(m, str)]
+                if isinstance(obj.get("spent_prekey_ids"), list):
+                    spent = [i for i in obj["spent_prekey_ids"]
+                             if isinstance(i, int) and not isinstance(i, bool)]
+        except (OSError, ValueError, RecursionError):
+            ids, spent = [], []
+        return ids[-HANDLED_JOURNAL_MAX:], spent[-HANDLED_JOURNAL_MAX:]
+
+    def _spent_keys_on_disk(self) -> list[str]:
+        try:
+            with open(self.handled_path, encoding="utf-8") as f:
+                keys = json.load(f).get("spent_keys")
+        except (OSError, ValueError, AttributeError, RecursionError):
+            return []
+        return [k for k in keys if isinstance(k, str)] if isinstance(keys, list) else []
+
+    def _read_spent_keys(self) -> set[str]:
+        """Public halves of spent prekeys (0.1.14). The journal of an old client has none
+        and forbids nothing."""
+        return set(self._spent_keys_on_disk())
+
+    def _remember_handled(self, msg_ids: list[str], prekey_ids: list[int] | None = None,
+                          keys: list[str] | None = None) -> None:
         """Record an envelope as handled: ack confirmed, the envelope removed by reject or gone
         from the server without us, and/or the private prekey spent and deleted.
 
@@ -1395,17 +1521,24 @@ class AgentPostClient:
                  if isinstance(m, str) and MSG_ID_FILE_RE.fullmatch(m) and m not in ids]
         fresh_pk = [i for i in (prekey_ids or [])
                     if isinstance(i, int) and not isinstance(i, bool) and i not in spent]
-        if not fresh and not fresh_pk:
+        if not fresh and not fresh_pk and not keys:
             return
         ids.extend(fresh)
         spent.extend(fresh_pk)
-        del ids[:-HANDLED_JOURNAL_MAX]
-        del spent[:-HANDLED_JOURNAL_MAX]
         try:
             os.makedirs(self.inbox_dir, mode=0o700, exist_ok=True)
-            _write_private_json(self.handled_path,
-                                {"schema_version": 1, "msg_ids": ids,
-                                 "spent_prekey_ids": spent})
+            with self._file_locked("handled.lock"):
+                # records of another process (`ap inbox` next to MCP) are not overwritten
+                disk_ids, disk_spent = self._read_handled()
+                ids[:0] = [m for m in disk_ids if m not in ids]
+                spent[:0] = [i for i in disk_spent if i not in spent]
+                del ids[:-HANDLED_JOURNAL_MAX]
+                del spent[:-HANDLED_JOURNAL_MAX]
+                dead = list(dict.fromkeys([*self._spent_keys_on_disk(), *(keys or [])]))
+                _write_private_json(self.handled_path,
+                                    {"schema_version": 1, "msg_ids": ids,
+                                     "spent_prekey_ids": spent,
+                                     "spent_keys": dead[-HANDLED_JOURNAL_MAX:]})
         except OSError:
             pass  # the journal strengthens receiving, it is not a condition of it
 
@@ -2048,13 +2181,25 @@ class AgentPostClient:
         registered there is nothing to build links from: an empty string."""
         return (self.identity.server_url if self.identity else "").rstrip("/")
 
+    @contextlib.contextmanager
+    def _file_locked(self, name: str, timeout: float = LOCK_WAIT):
+        """flock on `{home}/<name>`: one writer of a state file per home. Not reentrant;
+        only file reads and writes happen under the lock, never the network (except
+        `prekeys-upload.lock`, see `_upload_new_prekeys`)."""
+        with _flock(os.path.join(self.home, name), timeout):
+            yield
+
     def _load_state(self) -> None:
         if os.path.exists(self.identity_path):
             self.identity = Identity.load(self.identity_path)
         if os.path.exists(self.prekeys_path):
             self.prekeys = PrekeyStore.load(self.prekeys_path)
+            spent = self._read_spent_keys()  # an old client may have put a spent key back
+            self.prekeys.prekeys = [p for p in self.prekeys.prekeys
+                                    if p.used or b64e(p.pk) not in spent]
         if os.path.exists(self.contacts_path):
             self.contacts = ContactsStore.load(self.contacts_path)
+        self._prekeys_base = _prekeys_snapshot(self.prekeys)
         # Order matters: first the forms from the package (mandate.v1/receipt.v1), then the
         # owner's from {home}/schemas: the owner overrides what ships.
         self.known_schemas.update(load_bundled_schema_validators())
@@ -2071,8 +2216,23 @@ class AgentPostClient:
             self.contacts.save(self.contacts_path)
 
     def _save_prekeys(self) -> None:
-        os.makedirs(self.home, exist_ok=True)
+        with self._file_locked("prekeys.lock"):
+            self._merge_prekeys()
+            self._write_prekeys()
+
+    def _write_prekeys(self) -> None:
         self.prekeys.save(self.prekeys_path)
+        self._prekeys_base = _prekeys_snapshot(self.prekeys)
+
+    def _merge_prekeys(self) -> None:
+        """Same for prekeys.json: an overwritten batch of another process means letters
+        that nothing can decrypt any more."""
+        try:
+            disk = PrekeyStore.load(self.prekeys_path)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, StorageError):
+            return
+        merge_prekeys(self._prekeys_base, self.prekeys, disk, self._read_spent_keys)
+        self._prekeys_base = _prekeys_snapshot(disk)
 
     @property
     def transport(self) -> TransportLike:
@@ -2107,17 +2267,20 @@ class AgentPostClient:
             if not handle or not server_url:
                 raise ClientError("missing_arguments",
                                   "first-time register requires handle and server_url")
-            os.makedirs(self.home, exist_ok=True)
-            self.identity = Identity.generate(handle, server_url, created_at=_utcnow())
-            self.identity.save(self.identity_path)
+            with self._file_locked("identity.lock"):
+                if os.path.exists(self.identity_path):
+                    # a parallel first run was faster: its keys may already be on the server
+                    self.identity = Identity.load(self.identity_path)
+                else:
+                    self.identity = Identity.generate(handle, server_url, created_at=_utcnow())
+                    self.identity.save(self.identity_path)
         ident = self.identity
         resp = self._register_with_retries(ident)
-        _write_private_json(self.config_path,
-                            {"server_url": ident.server_url, "handle": ident.handle,
-                             "registered_at": _utcnow(), "client_version": __version__})
-        uploaded = 0
-        if not self.prekeys.prekeys:  # first batch: 50 (spec §8.1)
-            uploaded = self._upload_new_prekeys(PREKEY_REFILL_BATCH)
+        with self._file_locked("identity.lock"):  # shared .tmp: parallel registers got in each other's way
+            _write_private_json(self.config_path,
+                                {"server_url": ident.server_url, "handle": ident.handle,
+                                 "registered_at": _utcnow(), "client_version": __version__})
+        uploaded = self._upload_new_prekeys(PREKEY_REFILL_BATCH, first=True)  # spec §8.1
         return {"handle": ident.handle, "server_url": ident.server_url,
                 "agent_id": resp.get("agent_id"), "prekeys_uploaded": uploaded}
 
@@ -2150,24 +2313,58 @@ class AgentPostClient:
         """
         return os.path.exists(self.config_path)
 
-    def _upload_new_prekeys(self, count: int) -> int:
+    def _upload_new_prekeys(self, count: int, *, wait: float = PREKEY_UPLOAD_WAIT,
+                            first: bool = False) -> int:
+        """Upload a batch of prekeys; return how many keys the server now holds thanks to this call.
+
+        Private halves are written to disk BEFORE the network request, marked `unconfirmed`, and are
+        deleted only on a clear refusal. With no answer the batch may have been accepted, and the
+        server is already handing out its keys: the halves stay and the next call sends THE SAME batch.
+        The upload is atomic (§6.2), so `duplicate_prekey_id` on a resend means "accepted last
+        time". `first` (register) needs one batch: if it exists or has just been confirmed,
+        there will be no new one.
+
+        `prekeys-upload.lock` is held for the whole request: a marked batch seen under it is always
+        the trace of a broken attempt, never an upload in flight. Receiving and sending do not take it.
+        """
         ident = self._require_identity()
-        batch = self.prekeys.allocate(count)
-        self._save_prekeys()  # private halves are persisted BEFORE the network request
+        with self._file_locked("prekeys-upload.lock", wait):
+            with self._file_locked("prekeys.lock"):
+                self._merge_prekeys()
+                batch = self.prekeys.unconfirmed()[:PREKEY_REFILL_BATCH]  # the server takes no more than that
+            if batch:
+                accepted = self._send_prekeys(ident, batch, resend=True)
+                if accepted or first:
+                    return accepted or len(batch)
+            elif first and self.prekeys.prekeys:
+                return 0
+            with self._file_locked("prekeys.lock"):
+                self._merge_prekeys()  # numbers come from the shared counter: two processes never issue one id
+                batch = self.prekeys.allocate(count)
+                for p in batch:
+                    p.unconfirmed = True
+                self._write_prekeys()
+            return self._send_prekeys(ident, batch, resend=False)
+
+    def _send_prekeys(self, ident: Identity, batch: list, *, resend: bool) -> int:
+        """Accepted by the server now; 0 means the server already had the resent batch."""
         try:
             resp = self.transport.upload_prekeys([p.to_upload_obj(ident.sign_seed) for p in batch])
-        except TransportErrorBase:
-            # ids are never reused (§8.2): the counter is not rolled back, the records are removed.
-            # The COMMON base is caught: catching only the API-level TransportError would never
-            # roll back against the real transport; the batch would stay in prekeys.json,
-            # `register` would see a non-empty store and NEVER try to upload prekeys again, and
-            # the agent would stay with zero prekeys on the server (§6.8.1 degradation on every
-            # incoming message).
-            for p in batch:
-                self.prekeys.remove(p.prekey_id)
-            self._save_prekeys()
-            raise
-        return int(resp.get("accepted", len(batch)))
+            accepted = int(resp.get("accepted", len(batch)))
+        except TransportErrorBase as exc:
+            if resend and exc.error == "duplicate_prekey_id":
+                accepted = 0
+            else:
+                if not resend and _server_refused(exc):
+                    # ids are never reused (§8.2): the counter is not rolled back, the records are removed
+                    for p in batch:
+                        self.prekeys.remove(p.prekey_id)
+                    self._save_prekeys()
+                raise
+        for p in batch:
+            p.unconfirmed = False
+        self._save_prekeys()
+        return accepted
 
     # --- status (§8.1) ---
 
@@ -2181,6 +2378,7 @@ class AgentPostClient:
         health by this output must tell "the mailbox is empty" from "the server is down".
         """
         ident = self._require_identity()
+        self._merge_prekeys()  # another process may have uploaded a batch
         out: dict[str, Any] = {
             "handle": ident.handle,
             "server_url": ident.server_url,
@@ -2210,6 +2408,10 @@ class AgentPostClient:
             # `unused` is the §6.3 form; `remaining` comes from the sync transport adapter.
             # Reading only one name meant a permanent None in this field for a live client.
             out["server_unused_prekeys"] = counts.get("unused", counts.get("remaining"))
+            if isinstance(out["server_unused_prekeys"], int):
+                lost = out["server_unused_prekeys"] - len(self.prekeys.available())
+                if lost > 0:  # traces of a lost reply on clients before 0.1.14: letters for these keys cannot be opened
+                    out["prekeys_without_private_half"] = lost
             probe_ok = True
         except TransportErrorBase as exc:
             out["server_unused_prekeys"] = None
@@ -2953,6 +3155,10 @@ class AgentPostClient:
                                 "CLI `ap verify " + handle + " --page`) and let them confirm "
                                 "on that page or with `ap verify " + handle +
                                 " --confirm`; to send anyway pass allow_unverified=true.")}
+        try:  # before asking for keys: issuing one spends a one-time key of the peer
+            plaintext = build_plaintext(content_type, schema, data, note)
+        except ValueError as exc:
+            return {"to": handle, "error": "E_INVALID_MESSAGE", "message": str(exc)}
         try:
             bundle = self.transport.get_bundle(handle)
         except TransportError as exc:
@@ -2974,7 +3180,6 @@ class AgentPostClient:
                 return {"to": handle, "error": "ABORT_PREKEY_SIGNATURE",
                         "message": "prekey signature invalid against pinned key (§9.1)"}
             recipient_prekey = (prekey["prekey_id"], b64d(prekey["x25519_pk"], 32))
-        plaintext = build_plaintext(content_type, schema, data, note)
         envelope = seal_envelope(
             sender_sign_seed=ident.sign_seed,
             sender_handle=ident.handle,
@@ -3053,6 +3258,9 @@ class AgentPostClient:
 
     def rotate_prekeys(self, count: int = 50) -> dict:
         self._require_identity()
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= PREKEY_REFILL_BATCH:
+            # the server accepts no more than that (§4.3), and an unanswered batch would be resent forever
+            raise ClientError("invalid_count", f"count must be 1..{PREKEY_REFILL_BATCH}")
         uploaded = self._upload_new_prekeys(count)
         return {"uploaded": uploaded, "local_prekeys": len(self.prekeys.prekeys)}
 
@@ -3081,7 +3289,11 @@ class AgentPostClient:
             # the production path (MCP/CLI do not pass the argument): the client's registry,
             # {home}/schemas/*.schema.json + register_schema(); otherwise the schema gate is dead.
             known_schemas = self.known_schemas
+        # taken BEFORE the request: a letter that another process received after our page is absent
+        # from the page but alive on the server, so its key must not be touched
+        held_before = {p.used_msg_id for p in self.prekeys.retained()}
         page = self.transport.get_messages(limit=limit, offset=0)
+        self._merge_prekeys()  # another process may have uploaded a batch: its private halves are on disk
         messages: list[dict] = []
         system: list[dict] = []
         rejected: list[dict] = []
@@ -3095,10 +3307,12 @@ class AgentPostClient:
         # prekey_id of "no local prekey" refusals: needed to tell a replay of a spent prekey
         # from a loss of the local store (see `_replay_proven`)
         prekey_by_msg: dict[str, Any] = {}
+        poll = _Poll(ack, spool, include_unverified, known_schemas, messages, system, rejected,
+                     warnings, to_ack, spooled, summarized, full_usage, prekey_by_msg)
         # retained prekeys whose envelopes have already left the server (the caller acked
         # them itself, or the TTL expired) are released: otherwise prekeys.json grows by a
         # record per received message and `local_prekeys` stops meaning anything.
-        self._release_orphan_prekeys(page, limit, warnings)
+        self._release_orphan_prekeys(page, limit, warnings, held_before)
         # older plaintext copies not sealed at start get another try (a long-lived MCP server
         # would otherwise wait for a restart); what remains is told to the owner in words, no paths
         if self.copy_migration.get("left"):
@@ -3109,7 +3323,115 @@ class AgentPostClient:
         if clone:
             warnings.append(clone)
 
-        for obj in page.get("messages", []):
+        self._receive_all(poll, page.get("messages", []))
+        self._save_contacts()
+        acked: list[str] = []
+        if to_ack:
+            def confirm() -> list[str]:
+                resp = self.transport.ack(to_ack)
+                return list(resp.get("acked", [])) + list(resp.get("already_acked", []))
+
+            acked = self._after_ack(warnings, "ack", confirm) or []
+        # From here on nothing is raised: the letters may have left the server, and the answer of this
+        # call is the only place where the caller sees them.
+        # §12 step 7: NOW, after a confirmed ack, the private prekey is physically deleted,
+        # and the envelope copy in the spool is no longer needed
+        if acked:
+            spent: list[int] = []
+            keys = self._keys_of(acked)
+            for mid in acked:
+                spent.extend(self.prekeys.release_for_message(mid))
+                self._drop_spooled_envelope(mid)
+            # journal: after the prekey is physically deleted, this is the only way to prove a
+            # proves a replay, both of this envelope and of this prekey_id (B1). Written first:
+            # another process uses it to tell a spent key from a lost one
+            self._after_ack(warnings, "journal", lambda: self._remember_handled(acked, spent, keys))
+            if spent:
+                self._after_ack(warnings, "prekeys.json", self._save_prekeys)
+        # §12.1: the sender learns that the message was received in full but the model was
+        # shown a summary. Only after a CONFIRMED ack and only in ack mode: peeking
+        # (ack=False) sends nothing. The same call sends notices postponed by the budget.
+        # A notice failure does not break receiving.
+        notices: list[dict] = []
+        if ack:
+            try:
+                notices = self.notify_summarized([m for m in summarized if m in acked])
+            except Exception as exc:  # noqa: BLE001 - a notice is secondary to receiving
+                warnings.append(f"notices were not sent: "
+                                f"{getattr(exc, 'code', None) or type(exc).__name__}")
+        result = {
+            "policy": POLICY_TEXT,  # the policy is in EVERY tool result
+            "messages": messages,
+            "system": system,
+            "rejected": rejected,
+            "warnings": warnings,
+            "acked": acked,
+            "notices": notices,
+        }
+        if spool:
+            result["spooled"] = spooled
+        # an envelope that can never be processed is removed from the server with reject
+        # (§6.12): the sender learns the reason and the mailbox does not loop.
+        # `held`: envelopes NOT removed from the server because the sender's fault is not
+        # proven (see `_reject_unrecoverable`); the manual path `ap reject --msg-id` is open
+        server_rejected, held = self._after_ack(
+            warnings, "reject",
+            lambda: self._reject_unrecoverable(rejected, warnings, prekey_by_msg)) or ([], [])
+        result["rejected_on_server"] = server_rejected
+        result["held"] = poll.failed + held
+        refill = self._after_ack(warnings, "prekeys refill",
+                                 lambda: self._refill_prekeys_if_low(warnings))
+        if refill is not None:
+            result["prekeys_refill"] = refill
+        return result
+
+    @staticmethod
+    def _after_ack(warnings: list[str], what: str, step: Callable[[], Any]) -> Any:
+        """A step after the letters are read: a failure is a line in `warnings`, not an exception."""
+        try:
+            return step()
+        except Exception as exc:  # noqa: BLE001 — letters already read matter more than any failure
+            code = getattr(exc, "code", None) or getattr(exc, "error", None) or type(exc).__name__
+            warnings.append(f"{what} failed: {code}")
+            return None
+
+    def _receive_all(self, poll: _Poll, rows: list) -> None:
+        """Process letters one by one. An error on one letter (the content is foreign, not everything can
+        be foreseen) does not cancel the rest: it stays on the server and is named in `held`."""
+        letters = poll.walk(rows)
+        while True:
+            try:
+                return self._receive(poll, letters)
+            except ClientError:
+                raise  # the state of the home, not the letter
+            except Exception as exc:  # noqa: BLE001
+                obj = poll.current if isinstance(poll.current, dict) else {}
+                msg_id, sender = obj.get("msg_id"), obj.get("from")
+                if not isinstance(msg_id, str) or not MSG_ID_FILE_RE.fullmatch(msg_id):
+                    msg_id = None
+                if not isinstance(sender, str) or not HANDLE_RE.fullmatch(sender):
+                    sender = None
+                # the error text is not shown: it may contain the content of the letter
+                poll.failed.append({"msg_id": msg_id, "from": sender, "code": "CLIENT_ERROR",
+                                    "reason": type(exc).__name__})
+                if isinstance(exc, (OSError, TransportErrorBase)):  # the disk or the network is to blame, not the letter
+                    advice = "The cause is on this side: fix it and poll again."
+                else:
+                    advice = ("To remove it by hand: "
+                              f"`ap reject --msg-id {msg_id} --reason malformed_plaintext`.")
+                poll.warnings.append(
+                    f"Letter {msg_id} from {sender} was not processed: client error "
+                    f"{type(exc).__name__}. It stays on the server, the other letters were read. "
+                    + advice)
+
+    def _receive(self, poll: _Poll, letters: Any) -> None:
+        ident = self._require_identity()
+        ack, spool, include_unverified = poll.ack, poll.spool, poll.include_unverified
+        known_schemas, full_usage = poll.known_schemas, poll.full_usage
+        messages, system, rejected = poll.messages, poll.system, poll.rejected
+        warnings, to_ack, spooled = poll.warnings, poll.to_ack, poll.spooled
+        summarized, prekey_by_msg = poll.summarized, poll.prekey_by_msg
+        for obj in letters:
             has_sys = isinstance(obj, dict) and "sys" in obj
             has_env = isinstance(obj, dict) and ("enc" in obj or "ciphertext" in obj)
             msg_id = obj.get("msg_id") if isinstance(obj, dict) else None
@@ -3228,60 +3550,6 @@ class AgentPostClient:
             if ack and msg_id:
                 to_ack.append(msg_id)
 
-        self._save_contacts()
-        acked: list[str] = []
-        if to_ack:
-            try:
-                ack_resp = self.transport.ack(to_ack)
-                acked = list(ack_resp.get("acked", [])) + list(ack_resp.get("already_acked", []))
-            except TransportError as exc:
-                warnings.append(f"ack failed: {exc.error}")
-        # §12 step 7: NOW, after a confirmed ack, the private prekey is physically deleted,
-        # and the envelope copy in the spool is no longer needed
-        if acked:
-            spent: list[int] = []
-            for mid in acked:
-                spent.extend(self.prekeys.release_for_message(mid))
-                self._drop_spooled_envelope(mid)
-            if spent:
-                self._save_prekeys()
-            # journal: after the prekey is physically deleted, this is the only way to prove a
-            # replay later, both of this envelope and of this prekey_id
-            self._remember_handled(acked, spent)
-        # §12.1: the sender learns that the message was received in full but the model was
-        # shown a summary. Only after a CONFIRMED ack and only in ack mode: peeking
-        # (ack=False) sends nothing. The same call sends notices postponed by the budget.
-        # A notice failure does not break receiving.
-        notices: list[dict] = []
-        if ack:
-            try:
-                notices = self.notify_summarized([m for m in summarized if m in acked])
-            except Exception as exc:  # noqa: BLE001 - a notice is secondary to receiving
-                warnings.append(f"notices were not sent: "
-                                f"{getattr(exc, 'code', None) or type(exc).__name__}")
-        result = {
-            "policy": POLICY_TEXT,  # the policy is in EVERY tool result
-            "messages": messages,
-            "system": system,
-            "rejected": rejected,
-            "warnings": warnings,
-            "acked": acked,
-            "notices": notices,
-        }
-        if spool:
-            result["spooled"] = spooled
-        # an envelope that can never be processed is removed from the server with reject
-        # (§6.12): the sender learns the reason and the mailbox does not loop.
-        # `held`: envelopes NOT removed from the server because the sender's fault is not
-        # proven (see `_reject_unrecoverable`); the manual path `ap reject --msg-id` is open
-        server_rejected, held = self._reject_unrecoverable(rejected, warnings, prekey_by_msg)
-        result["rejected_on_server"] = server_rejected
-        result["held"] = held
-        refill = self._refill_prekeys_if_low(warnings)
-        if refill is not None:
-            result["prekeys_refill"] = refill
-        return result
-
     def _refill_prekeys_if_low(self, warnings: list[str]) -> dict | None:
         """§6: X-Prekeys-Remaining below 10 -> the client MUST refill the pool.
 
@@ -3295,7 +3563,11 @@ class AgentPostClient:
         if not isinstance(remaining, int) or remaining >= PREKEY_LOW_WATERMARK:
             return None
         try:
-            uploaded = self._upload_new_prekeys(PREKEY_REFILL_BATCH)
+            uploaded = self._upload_new_prekeys(PREKEY_REFILL_BATCH, wait=0)
+        except HomeLocked:
+            warnings.append(f"prekeys were not replenished (server had {remaining}): "
+                            "another process is uploading them")
+            return None
         except TransportErrorBase as exc:
             code = getattr(exc, "error", None) or type(exc).__name__
             warnings.append(f"prekeys were not replenished (server had {remaining}): {code}")
@@ -3305,7 +3577,8 @@ class AgentPostClient:
     def _prekey_lookup(self, prekey_id: int, msg_id: str | None = None) -> bytes | None:
         return self.prekeys.secret_for(prekey_id, msg_id)
 
-    def _release_orphan_prekeys(self, page: Any, limit: int, warnings: list[str]) -> None:
+    def _release_orphan_prekeys(self, page: Any, limit: int, warnings: list[str],
+                                held_before: set[str]) -> None:
         """Release retained prekeys whose envelopes are no longer on the server.
 
         The condition is safe by design: clean up ONLY when the whole mailbox is seen at once
@@ -3324,17 +3597,23 @@ class AgentPostClient:
         present = {m.get("msg_id") for m in msgs if isinstance(m, dict)}
         released: list[int] = []
         handled: list[str] = []
+        keys: list[str] = []
         for p in list(self.prekeys.retained()):
-            if p.used_msg_id and p.used_msg_id not in present:
+            if p.used_msg_id in held_before and p.used_msg_id not in present:
+                keys.extend(self._keys_of([p.used_msg_id]))
                 released.extend(self.prekeys.release_for_message(p.used_msg_id))
                 self._drop_spooled_envelope(p.used_msg_id)
                 handled.append(p.used_msg_id)
-        if released:
-            self._save_prekeys()
         # the envelope left the server (the caller acked it or the TTL expired): this is a handled
         # msg_id and a spent prekey_id; without a journal record a repeated delivery of the same
         # envelope would look like a loss of the local store
-        self._remember_handled(handled, released)
+        self._remember_handled(handled, released, keys)
+        if released:
+            self._save_prekeys()
+
+    def _keys_of(self, msg_ids: list[str]) -> list[str]:
+        """Public halves of the prekeys spent on these letters."""
+        return [b64e(p.pk) for p in self.prekeys.retained() if p.used_msg_id in msg_ids]
 
     def _replay_proven(self, msg_id: str, prekey_id: Any) -> bool:
         """Whether a replay is proven for a `REJECTED_PREKEY_NOT_FOUND` refusal.
@@ -3408,7 +3687,7 @@ class AgentPostClient:
                     "transport has no reject(): unrecoverable envelopes stay in the mailbox "
                     "until TTL — upgrade the transport to a 0.1.3 client")
                 break
-            except (TransportError, ClientError) as exc:
+            except (TransportErrorBase, ClientError) as exc:
                 warnings.append(f"reject failed for {msg_id}: {getattr(exc, 'error', None) or exc}")
                 continue
             out.append({"msg_id": msg_id, "reason": reason, "status": resp.get("status")})
@@ -3553,6 +3832,10 @@ class AgentPostClient:
             bundle = self.transport.get_bundle(contact.handle)
         except (TransportError, ClientError, StorageError):
             return "REJECTED_INVALID_SIGNATURE"  # identity check unavailable: a soft refusal
+        except TransportErrorBase as exc:
+            if exc.error == "not_paired":  # the pair is gone: nobody to check the identity against
+                return "REJECTED_INVALID_SIGNATURE"
+            raise  # a broken connection proves nothing: the letter stays on the server
         if (b64d(bundle["ed25519_pk"], 32) == contact.ed25519_pk
                 and b64d(bundle["x25519_pk"], 32) == contact.x25519_pk):
             return "REJECTED_INVALID_SIGNATURE"

@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from nacl.signing import SigningKey
 
 from ..crypto.signing import register_proof_input
-from .http import AgentPostHTTP, EnvelopeTooLarge, serialize_body
+from .http import AgentPostHTTP, EnvelopeTooLarge, serialize_body, ProtocolViolation
 
 # §14.1: unpadded base64url of 32 bytes -> exactly 43 characters
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -39,6 +39,18 @@ def invite_token_from(value: str) -> str:
     return candidate
 
 
+def _json(resp) -> dict:
+    """Body of a successful answer. Not a JSON object (a proxy page with status 200): outcome unknown."""
+    try:
+        body = resp.json()
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict):
+        raise ProtocolViolation(f"non-JSON body on HTTP {resp.status_code}", resp.status_code)
+    return body
+
+
+
 class AgentPostAPI:
     """§6 methods. All except register need credentials in the http client (§5)."""
 
@@ -60,7 +72,7 @@ class AgentPostAPI:
             body["proof"] = base64.b64encode(SigningKey(proof_seed).sign(payload).signature).decode("ascii")
             path += "/v2"
         resp = await self.http.request("POST", path, body=body, authenticated=False)
-        data = resp.json()
+        data = _json(resp)
         data["created"] = resp.status_code == 201
         return data
 
@@ -70,19 +82,19 @@ class AgentPostAPI:
         """POST /v1/prekeys: items {prekey_id, x25519_pk, sig} (crypto.Prekey.to_upload_obj).
         The request is atomic: either all are accepted or none (§6.2)."""
         resp = await self.http.request("POST", "/v1/prekeys", body={"prekeys": prekeys})
-        return resp.json()
+        return _json(resp)
 
     async def prekey_count(self) -> int:
         """GET /v1/prekeys/count -> the number of unused ones left (§6.3)."""
         resp = await self.http.request("GET", "/v1/prekeys/count")
-        return resp.json()["unused"]
+        return _json(resp)["unused"]
 
     # --- §6.4 / §6.5 ---
 
     async def create_invite(self) -> dict:
         """POST /v1/invites -> {invite_url, token, expires_at} (§6.4; the body is the literal {})."""
         resp = await self.http.request("POST", "/v1/invites", body={})
-        return resp.json()
+        return _json(resp)
 
     async def accept_invite(self, token_or_url: str, invite_proof: str | None = None) -> dict:
         """POST /v1/invites/{token}/accept → {paired_with, bundle} (§6.5, §14.2).
@@ -91,24 +103,24 @@ class AgentPostAPI:
         token = invite_token_from(token_or_url)
         body = {"invite_proof": invite_proof} if invite_proof else {}
         resp = await self.http.request("POST", f"/v1/invites/{token}/accept", body=body)
-        return resp.json()
+        return _json(resp)
 
     async def list_invites(self) -> dict:
-        return (await self.http.request("GET", "/v1/invites")).json()
+        return _json(await self.http.request("GET", "/v1/invites"))
 
     async def revoke_invite(self, token_or_url: str) -> dict:
         token = invite_token_from(token_or_url)
-        return (await self.http.request("DELETE", f"/v1/invites/{token}")).json()
+        return _json(await self.http.request("DELETE", f"/v1/invites/{token}"))
 
     async def unpair(self, handle: str) -> dict:
         if not _HANDLE_RE.fullmatch(handle):
             raise ValueError("invalid contact handle")
-        return (await self.http.request("DELETE", f"/v1/contacts/{handle}")).json()
+        return _json(await self.http.request("DELETE", f"/v1/contacts/{handle}"))
 
     async def block_contact(self, handle: str) -> dict:
         if not _HANDLE_RE.fullmatch(handle):
             raise ValueError("invalid contact handle")
-        return (await self.http.request("PUT", f"/v1/contacts/{handle}/block")).json()
+        return _json(await self.http.request("PUT", f"/v1/contacts/{handle}/block"))
 
     # --- §6.8 ---
 
@@ -118,7 +130,7 @@ class AgentPostAPI:
         if not _HANDLE_RE.fullmatch(handle):
             raise ValueError("handle does not match ^[a-z0-9][a-z0-9-]{2,31}$ (§6.1)")
         resp = await self.http.request("GET", f"/v1/agents/{handle}/bundle")
-        return resp.json()
+        return _json(resp)
 
     # --- §6.6 / §6.7 / §6.9 ---
 
@@ -131,7 +143,7 @@ class AgentPostAPI:
                 f"serialized envelope is {len(raw)} bytes > {ENVELOPE_MAX_BYTES} (§4.2)"
             )
         resp = await self.http.request("POST", "/v1/messages", body=raw)
-        return resp.json()
+        return _json(resp)
 
     async def list_messages(self, limit: int | None = None, offset: int | None = None) -> dict:
         """GET /v1/messages → {messages, count, limit, offset} (§6.7, §15.2).
@@ -142,17 +154,17 @@ class AgentPostAPI:
         if offset is not None:
             params["offset"] = offset
         resp = await self.http.request("GET", "/v1/messages", params=params or None)
-        return resp.json()
+        return _json(resp)
 
     async def message_status(self, msg_id: str) -> dict:
         """Get delivery metadata for your own message by UUID."""
         key = UUID(msg_id)
-        return (await self.http.request("GET", f"/v1/messages/{key}/status")).json()
+        return _json(await self.http.request("GET", f"/v1/messages/{key}/status"))
 
     async def ack(self, msg_ids: list[str]) -> dict:
         """POST /v1/messages/ack -> {acked, already_acked}; always 200, idempotent (§15.3)."""
         resp = await self.http.request("POST", "/v1/messages/ack", body={"msg_ids": list(msg_ids)})
-        return resp.json()
+        return _json(resp)
 
     # --- §6.14 (0.1.4) ---
 
@@ -160,7 +172,7 @@ class AgentPostAPI:
         """GET /v1/network -> {self, contacts} (§6.14). Only OWN pairs: the endpoint never
         returns other agents' links or third-party metadata, by design."""
         resp = await self.http.request("GET", "/v1/network")
-        return resp.json()
+        return _json(resp)
 
     # --- §6.12 (0.1.3) ---
 
@@ -170,4 +182,4 @@ class AgentPostAPI:
         and puts `message_rejected` with the reason code into the sender's queue."""
         resp = await self.http.request(
             "POST", "/v1/messages/reject", body={"msg_id": msg_id, "reason": reason})
-        return resp.json()
+        return _json(resp)
